@@ -1,76 +1,52 @@
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:gallery_saver/gallery_saver.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 List<CameraDescription> cameras = [];
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   cameras = await availableCameras();
-  runApp(const MainApp());
+  runApp(const MyApp());
 }
 
-class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return const MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: CameraScreen(),
+      home: CameraPage(),
     );
   }
 }
 
-class CameraScreen extends StatefulWidget {
-  const CameraScreen({super.key});
+class CameraPage extends StatefulWidget {
+  const CameraPage({super.key});
 
   @override
-  State<CameraScreen> createState() => _CameraScreenState();
+  State<CameraPage> createState() => _CameraPageState();
 }
 
-class _CameraScreenState extends State<CameraScreen> {
+class _CameraPageState extends State<CameraPage> {
   CameraController? controller;
-  bool isCameraInitialized = false;
-  int selectedCameraIndex = 0;
-  int selectedFilterIndex = 0;
-
-  /// ฟิลเตอร์สี
-  final List<List<double>> filters = [
-    // ปกติ
-    [
-      1, 0, 0, 0, 0,
-      0, 1, 0, 0, 0,
-      0, 0, 1, 0, 0,
-      0, 0, 0, 1, 0,
-    ],
-    // ขาวดำ
-    [
-      0.2126, 0.7152, 0.0722, 0, 0,
-      0.2126, 0.7152, 0.0722, 0, 0,
-      0.2126, 0.7152, 0.0722, 0, 0,
-      0, 0, 0, 1, 0,
-    ],
-    // ซีเปีย
-    [
-      0.393, 0.769, 0.189, 0, 0,
-      0.349, 0.686, 0.168, 0, 0,
-      0.272, 0.534, 0.131, 0, 0,
-      0, 0, 0, 1, 0,
-    ],
-  ];
+  bool isCameraReady = false;
+  int cameraIndex = 0;
+  int filterIndex = 0; // 0=ปกติ 1=ขาวดำ 2=ซีเปีย
 
   @override
   void initState() {
     super.initState();
-    initCamera(cameras[selectedCameraIndex]);
+    initCamera(cameras[cameraIndex]);
   }
 
-  Future<void> initCamera(CameraDescription cameraDescription) async {
+  Future<void> initCamera(CameraDescription camera) async {
     final oldController = controller;
 
     controller = CameraController(
-      cameraDescription,
+      camera,
       ResolutionPreset.high,
       enableAudio: false,
     );
@@ -80,20 +56,21 @@ class _CameraScreenState extends State<CameraScreen> {
     try {
       await controller!.initialize();
       if (!mounted) return;
-      setState(() {
-        isCameraInitialized = true;
-      });
+      setState(() => isCameraReady = true);
     } catch (e) {
       debugPrint('Camera error: $e');
     }
   }
 
-  /// 📸 ถ่ายรูป
+  /// 📸 ถ่ายและบันทึกรูป
   Future<void> takePicture() async {
     if (controller == null || !controller!.value.isInitialized) return;
 
-    final XFile picture = await controller!.takePicture();
-    await GallerySaver.saveImage(picture.path);
+    final permission = await Permission.photos.request();
+    if (!permission.isGranted) return;
+
+    final XFile file = await controller!.takePicture();
+    await GallerySaver.saveImage(file.path);
 
     if (!mounted) return;
 
@@ -102,11 +79,10 @@ class _CameraScreenState extends State<CameraScreen> {
     );
   }
 
-  /// 🔄 สลับกล้องหน้า-หลัง
+  /// 🔄 สลับกล้อง
   void switchCamera() {
-    selectedCameraIndex =
-        (selectedCameraIndex + 1) % cameras.length;
-    initCamera(cameras[selectedCameraIndex]);
+    cameraIndex = (cameraIndex + 1) % cameras.length;
+    initCamera(cameras[cameraIndex]);
   }
 
   @override
@@ -124,44 +100,51 @@ class _CameraScreenState extends State<CameraScreen> {
           IconButton(
             icon: const Icon(Icons.switch_camera),
             onPressed: switchCamera,
-          ),
+          )
         ],
       ),
       body: Column(
         children: [
+          /// 📷 Preview + Filter
           Expanded(
-            child: isCameraInitialized
-                ? ColorFiltered(
-                    colorFilter: ColorFilter.matrix(
-                      filters[selectedFilterIndex],
-                    ),
-                    child: CameraPreview(controller!),
+            child: isCameraReady
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CameraPreview(controller!),
+
+                      if (filterIndex == 1)
+                        Container(color: Colors.grey.withOpacity(0.5)),
+
+                      if (filterIndex == 2)
+                        Container(color: Colors.brown.withOpacity(0.3)),
+                    ],
                   )
                 : const Center(child: CircularProgressIndicator()),
           ),
 
-          /// 🎨 ปุ่มเลือกฟิลเตอร์
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                filterButton('ปกติ', 0),
-                filterButton('ขาวดำ', 1),
-                filterButton('ซีเปีย', 2),
-              ],
-            ),
+          const SizedBox(height: 10),
+
+          /// 🎨 ปุ่มฟิลเตอร์
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              filterButton('ปกติ', 0),
+              filterButton('ขาวดำ', 1),
+              filterButton('ซีเปีย', 2),
+            ],
           ),
 
+          const SizedBox(height: 10),
+
           /// 📸 ปุ่มถ่ายรูป
-          Padding(
-            padding: const EdgeInsets.only(bottom: 20),
-            child: IconButton(
-              iconSize: 64,
-              icon: const Icon(Icons.camera_alt),
-              onPressed: takePicture,
-            ),
+          IconButton(
+            iconSize: 70,
+            icon: const Icon(Icons.camera_alt),
+            onPressed: takePicture,
           ),
+
+          const SizedBox(height: 20),
         ],
       ),
     );
@@ -170,9 +153,7 @@ class _CameraScreenState extends State<CameraScreen> {
   Widget filterButton(String text, int index) {
     return ElevatedButton(
       onPressed: () {
-        setState(() {
-          selectedFilterIndex = index;
-        });
+        setState(() => filterIndex = index);
       },
       child: Text(text),
     );
